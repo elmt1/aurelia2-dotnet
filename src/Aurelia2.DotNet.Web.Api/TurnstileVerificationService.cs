@@ -17,9 +17,6 @@ public sealed class TurnstileVerificationService(HttpClient httpClient, IConfigu
         if (string.IsNullOrWhiteSpace(secretKey))
             throw new InvalidOperationException("Turnstile:SecretKey is not configured.");
 
-        var secretHash = Convert.ToHexString(
-            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(secretKey)))[..12];
-
         if (string.IsNullOrWhiteSpace(token))
             return false;
 

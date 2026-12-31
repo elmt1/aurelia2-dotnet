@@ -47,19 +47,21 @@ export class HttpClientService {
 
         if (HttpClientService.xsrfTokenPromise === null) {
             HttpClientService.xsrfTokenPromise = (async () => {
-                const response = await fetch('/api/account/antiforgery-token', {
-                    method: 'GET',
-                    credentials: 'include'
-                });
+                try {
+                    const response = await fetch('/api/account/antiforgery-token', {
+                        method: 'GET',
+                        credentials: 'include'
+                    });
 
-                if (response.ok) {
-                    const data = await response.json() as { token?: string };
-                    if (data.token) {
-                        HttpClientService.xsrfToken = data.token;
+                    if (response.ok) {
+                        const data = await response.json() as { token?: string };
+                        if (data.token) {
+                            HttpClientService.xsrfToken = data.token;
+                        }
                     }
+                } finally {
+                    HttpClientService.xsrfTokenPromise = null;
                 }
-
-                HttpClientService.xsrfTokenPromise = null;
             })();
         }
 

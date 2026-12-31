@@ -4,7 +4,7 @@ A starter template for building web applications with an **Aurelia 2** (TypeScri
 
 ## Prerequisites
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download)
 - [Node.js](https://nodejs.org/) (LTS recommended)
 - SQL Server (LocalDB works for development)
 
@@ -147,15 +147,54 @@ Update `IdentityConnection` in `appsettings.json` to point to your SQL Server in
 Server=(localdb)\\mssqllocaldb;Database=aurelia2-dotnet-identity;Trusted_Connection=True
 ```
 
+At startup, the API applies any pending Entity Framework Core migrations before initializing Identity roles.
+
 ### Bootstrap Role
 
 Set `BootstrapRole` in `appsettings.json`, `appsettings.Development.json`, User Secrets, or deployment configuration to the email address that should receive the initial `Principal` role. Keep this value to a single email address; use the Admin User List page to assign additional admins after the bootstrap account is available.
 
-### Email (SendGrid)
+### Optional email (SendGrid)
 
-1. Add your SendGrid API key to [User Secrets](https://learn.microsoft.com/aspnet/core/security/app-secrets): `{"SendGrid":{"Key":"YOUR_KEY"}}`.
-2. Register your `IEmailSender` implementation in `Program.cs`.
-3. When a key is present, Identity requires email confirmation before login.
+The application does not include a SendGrid dependency or configuration. Email confirmation is disabled and the registered `NoOpEmailSender` logs a warning instead of sending mail.
+
+If email delivery is needed, add the SendGrid package and register an implementation of `IEmailSender`. The following is the source used by the optional implementation:
+
+```csharp
+using SendGrid;
+using SendGrid.Helpers.Mail;
+
+public sealed class SendGridEmailSender(IConfiguration configuration) : IEmailSender
+{
+    public async Task SendEmailAsync(string email, string subject, string htmlMessage)
+    {
+        var client = new SendGridClient(configuration["SendGrid:Key"]
+            ?? throw new InvalidOperationException("SendGrid:Key is not configured."));
+        var from = new EmailAddress(configuration["SendGrid:FromEmail"]
+            ?? throw new InvalidOperationException("SendGrid:FromEmail is not configured."));
+        var message = MailHelper.CreateSingleEmail(from, new EmailAddress(email), subject, string.Empty, htmlMessage);
+        var response = await client.SendEmailAsync(message);
+
+        if ((int)response.StatusCode is < 200 or >= 300)
+        {
+            throw new HttpRequestException(
+                $"SendGrid rejected the email request with status {(int)response.StatusCode}: {response.Body}",
+                null,
+                response.StatusCode);
+        }
+    }
+}
+```
+
+Configure the optional sender with User Secrets rather than checked-in settings:
+
+```json
+{
+  "SendGrid": {
+    "Key": "YOUR_KEY",
+    "FromEmail": "no-reply@yourdomain.com"
+  }
+}
+```
 
 ### Antiforgery / XSRF
 
@@ -219,7 +258,7 @@ Then open `https://localhost:5001`. The `Production` environment enables the SPA
 
 - Delete the **Create User Database** page and its endpoint (debug-only scaffolding).
 - Replace the LocalDB connection string with your production database.
-- Configure a real `IEmailSender` implementation if you need email confirmation.
+- If email confirmation or password reset delivery is required, add and register the optional SendGrid implementation documented above.
 - Review `SecurityHeadersMiddleware` and adjust the `Content-Security-Policy` for your deployment.
 - Store secrets (connection strings, API keys) using User Secrets, environment variables, or a vault — never in `appsettings.json`.
 

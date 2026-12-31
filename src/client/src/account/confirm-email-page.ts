@@ -13,8 +13,8 @@ export class ConfirmEmailPage {
     constructor(private readonly accountService: AccountService, private readonly router: IRouter) { }
 
     public canLoad(params: Params): boolean {
-        this.userId = params.userId;
-        this.code = params.code;
+        this.userId = params.userId ?? null;
+        this.code = params.code ?? null;
 
         if (this.userId && this.code)
             return true;
@@ -23,6 +23,11 @@ export class ConfirmEmailPage {
     }
 
     public async attaching() {
+        if (!this.userId || !this.code) {
+            this.error = true;
+            return;
+        }
+
         try {
             const response = await this.accountService.confirmEmail(this.userId, this.code);
             if (response === true) {

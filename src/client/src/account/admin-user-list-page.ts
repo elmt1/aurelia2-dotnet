@@ -96,7 +96,7 @@ export class AdminUserListPage {
 
         try {
             await this.accountService.adminSendResetPasswordEmail(requestPasswordResetViewModel);
-            console.log('Password reset link sent to specified email.');
+            console.info('Email not sent; check the backend log for the password reset link.');
 
         } catch (error) {
             console.error('Error sending password reset link:', error);

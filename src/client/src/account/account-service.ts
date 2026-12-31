@@ -7,26 +7,16 @@ import type { ILoginViewModel } from './login-view-model.js';
 import type { IRegisterViewModel } from './register-view-model.js';
 import type { IRequestPasswordResetViewModel } from './request-password-reset-view-model.js';
 import type { IResendConfirmationEmailViewModel } from './resend-confirmation-email-view-model.js';
+import { getResponseMessages } from './response-messages.js';
 import type { IResetPasswordViewModel } from './reset-password-view-model.js';
 import type { IUpdateUserRoleViewModel } from './update-user-role-view-model.js';
-
-async function getResponseMessages(response: Response, fallbackMessage: string): Promise<string[]> {
-    try {
-        const body = await response.json();
-        if (Array.isArray(body)) {
-            return body;
-        }
-    } catch { /* response body was not JSON */ }
-
-    return [fallbackMessage];
-}
 
 @inject(IHttpClient, AuthState)
 export class AccountService {
 
     constructor(
         private readonly httpClient: IHttpClient,
-        private readonly authState: AuthState
+        public readonly authState: AuthState
     ) {
         HttpClientService.configure(this.httpClient);
     }
@@ -62,9 +52,9 @@ export class AccountService {
             throw await getResponseMessages(response, 'Login failed.');
         }
 
-        await HttpClientService.refreshXsrfToken();
-        HttpClientService.resetUnauthorizedHandling();
         this.authState.applyCurrentUser(await response.json());
+        HttpClientService.resetUnauthorizedHandling();
+        await HttpClientService.refreshXsrfToken();
         return response;
     }
 
@@ -75,13 +65,13 @@ export class AccountService {
         });
 
         if (!response.ok) {
-            throw new Error('Failed to logout');
+            throw await getResponseMessages(response, 'Failed to logout.');
         }
 
-        await HttpClientService.refreshXsrfToken();
-        HttpClientService.resetUnauthorizedHandling();
         HttpClientService.clearReturnUrl();
         this.authState.clearCurrentUser();
+        HttpClientService.resetUnauthorizedHandling();
+        await HttpClientService.refreshXsrfToken();
     }
 
     async register(registerViewModel: IRegisterViewModel): Promise<Response> {
@@ -92,19 +82,12 @@ export class AccountService {
         });
 
         if (!response.ok) {
-            let messages: string[] = ['Registration failed.'];
-            try {
-                const body = await response.json();
-                if (Array.isArray(body)) {
-                    messages = body;
-                }
-            } catch { /* response body was not JSON */ }
-            throw messages;
+            throw await getResponseMessages(response, 'Registration failed.');
         }
 
-        await HttpClientService.refreshXsrfToken();
-        HttpClientService.resetUnauthorizedHandling();
         this.authState.applyCurrentUser(await response.json());
+        HttpClientService.resetUnauthorizedHandling();
+        await HttpClientService.refreshXsrfToken();
         return response;
     }
 
@@ -137,7 +120,7 @@ export class AccountService {
         });
 
         if (!response.ok) {
-            throw new Error('Failed to send password reset email');
+            throw await getResponseMessages(response, 'Failed to send password reset email.');
         }
     }
 
@@ -149,7 +132,7 @@ export class AccountService {
         });
 
         if (!response.ok) {
-            throw new Error('Failed to send password reset email');
+            throw await getResponseMessages(response, 'Failed to send password reset email.');
         }
     }
 
@@ -160,7 +143,7 @@ export class AccountService {
         });
 
         if (!response.ok) {
-            throw new Error('Failed to load users');
+            throw await getResponseMessages(response, 'Failed to load users.');
         }
 
         const users = await response.json() as AspNetUser[];
@@ -183,7 +166,7 @@ export class AccountService {
         });
 
         if (!response.ok) {
-            throw new Error('Failed to delete user');
+            throw await getResponseMessages(response, 'Failed to delete user.');
         }
     }
 
@@ -203,7 +186,7 @@ export class AccountService {
         });
 
         if (!response.ok) {
-            throw new Error('Failed to reset lockout');
+            throw await getResponseMessages(response, 'Failed to reset lockout.');
         }
     }
 
@@ -230,7 +213,7 @@ export class AccountService {
         });
 
         if (!response.ok) {
-            throw new Error('Failed to reset password');
+            throw await getResponseMessages(response, 'Failed to reset password.');
         }
     }
 }

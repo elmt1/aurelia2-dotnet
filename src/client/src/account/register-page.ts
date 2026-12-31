@@ -9,7 +9,7 @@ export class RegisterPage {
     private registerViewModel: IRegisterViewModel = {
         email: '', password: '', confirmPassword: '', confirmEmailPage: '', turnstileToken: ''
     };
-    private emailInput: HTMLInputElement;
+    private emailInput!: HTMLInputElement;
     constructor(private readonly accountService: AccountService, private readonly router: IRouter) { }
     private getBaseUrl(): string {
         const { protocol, host } = window.location;

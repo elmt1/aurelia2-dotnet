@@ -8,8 +8,8 @@ import type { ILoginViewModel } from "./login-view-model.js";
 @inject(AccountService, IRouter, CookieService)
 export class LoginPage {
     private readonly loginViewModel: ILoginViewModel = { email: '', password: '', rememberMe: false, turnstileToken: '' };
-    private emailInput: HTMLInputElement;
-    private passwordInput: HTMLInputElement;
+    private emailInput!: HTMLInputElement;
+    private passwordInput!: HTMLInputElement;
     private errors: string[] = [];
 
     constructor(

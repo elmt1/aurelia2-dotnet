@@ -9,7 +9,7 @@ export class RequestPasswordResetPage {
     private readonly requestPasswordResetModel: IRequestPasswordResetViewModel = {
         email: '', passwordResetPage: '', turnstileToken: ''
     };
-    private emailInput: HTMLInputElement;
+    private emailInput!: HTMLInputElement;
     private errors: string[] = [];
 
     constructor(private readonly accountService: AccountService, private readonly router: IRouter) { }
@@ -45,7 +45,7 @@ export class RequestPasswordResetPage {
             }
 
             await this.accountService.sendResetPasswordEmail(this.requestPasswordResetModel);
-            alert('Password reset link sent to your email.');
+            console.info('Email not sent; check the backend log for the password reset link.');
 
         } catch (error) {
             if (Array.isArray(error)) {

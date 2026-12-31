@@ -1,10 +1,10 @@
 ﻿using Aurelia2.DotNet.Web.Api.Authorization;
 using Aurelia2.DotNet.Web.Api.Data;
 using Aurelia2.DotNet.Web.Api.Models;
+using Aurelia2.DotNet.Web.Api.Services;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
@@ -22,6 +22,8 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
         private static readonly string[] InvalidRoleError = ["Invalid role."];
         private static readonly string[] InvalidLoginAttemptError = ["Invalid login attempt."];
         private static readonly string[] EmailConfirmationRequiredError = ["Email confirmation is required before signing in."];
+        private static readonly string[] InvalidConfirmationUrlError = ["Invalid confirmation URL."];
+        private static readonly string[] InvalidPasswordResetUrlError = ["Invalid password reset URL."];
 
         private readonly ApplicationDbContext context;
         private readonly SignInManager<IdentityUser> signInManager;
@@ -34,6 +36,7 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
         private readonly IAntiforgery antiforgery;
         private readonly TurnstileVerificationService turnstileService;
         private readonly IConfiguration configuration;
+        private readonly IWebHostEnvironment environment;
         private readonly IMemoryCache memoryCache;
 
 
@@ -48,6 +51,7 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
             IAntiforgery antiforgery,
             TurnstileVerificationService turnstileService,
             IConfiguration configuration,
+            IWebHostEnvironment environment,
             IMemoryCache memoryCache)
         {
             this.context = context;
@@ -61,6 +65,7 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
             this.antiforgery = antiforgery;
             this.turnstileService = turnstileService;
             this.configuration = configuration;
+            this.environment = environment;
             this.memoryCache = memoryCache;
         }
 
@@ -107,6 +112,11 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
                         role = RoleExtensions.GetHighestRoleName(roles);
                         await signInManager.RefreshSignInAsync(user);
                     }
+                else
+                {
+                    isAuthenticated = false;
+                    await signInManager.SignOutAsync();
+                }
                 }
             }
 
@@ -213,6 +223,12 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
             }
 
             await SetUserRoleAsync(user, role.Name());
+
+            var securityStampResult = await userManager.UpdateSecurityStampAsync(user);
+            if (!securityStampResult.Succeeded)
+            {
+                return BadRequest(securityStampResult.Errors.Select(error => error.Description).ToArray());
+            }
 
             if (string.Equals(user.Id, userManager.GetUserId(User), StringComparison.Ordinal))
             {
@@ -339,6 +355,7 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
         }
 
         [HttpPost("Logout")]
+        [Authorize]
         public async Task<IActionResult> Logout()
         {
             await signInManager.SignOutAsync();
@@ -351,6 +368,11 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
         {
             if (ModelState.IsValid)
             {
+                if (!IsSameOriginUrl(model.ConfirmEmailPage))
+                {
+                    return BadRequest(InvalidConfirmationUrlError);
+                }
+
                 var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString();
                 var turnstileValid = await turnstileService.VerifyTokenAsync(model.TurnstileToken, remoteIp);
                 if (!turnstileValid)
@@ -375,7 +397,7 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
                         logger.LogInformation("Created new user account.");
                     }
 
-                    if (IsBootstrapUser(user) || !userManager.Options.SignIn.RequireConfirmedAccount)
+                    if (!userManager.Options.SignIn.RequireConfirmedAccount)
                     {
                         user.EmailConfirmed = true;
                         var updateResult = await userManager.UpdateAsync(user);
@@ -467,21 +489,6 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
                 return (false, null);
             }
 
-            if (IsBootstrapUser(existingUser))
-            {
-                await EnsureClaimsAsync(existingUser);
-                existingUser.EmailConfirmed = true;
-                var updateResult = await userManager.UpdateAsync(existingUser);
-                if (!updateResult.Succeeded)
-                {
-                    AddIdentityErrors(updateResult);
-                    return (false, null);
-                }
-
-                await signInManager.SignInAsync(existingUser, isPersistent: false);
-                return (true, existingUser);
-            }
-
             await SendConfirmationEmailAsync(existingUser, model.ConfirmEmailPage);
             return (true, null);
         }
@@ -511,6 +518,11 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
             {
                 var modelErrors = ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage).ToArray();
                 return BadRequest(modelErrors);
+            }
+
+            if (!IsSameOriginUrl(model.ConfirmEmailPage))
+            {
+                return BadRequest(InvalidConfirmationUrlError);
             }
 
             var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString();
@@ -576,8 +588,15 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
                 return BadRequest();
             }
 
-            // Decode the code
-            var decodedCode = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(code));
+            string decodedCode;
+            try
+            {
+                decodedCode = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(code));
+            }
+            catch (FormatException)
+            {
+                return BadRequest();
+            }
 
             var result = await userManager.ConfirmEmailAsync(user, decodedCode);
 
@@ -594,6 +613,16 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
         [AllowAnonymous]
         public async Task<IActionResult> RequestPasswordReset([FromBody] RequestPasswordResetViewModel model)
         {
+            if (!ModelState.IsValid || !IsSameOriginUrl(model.PasswordResetPage))
+            {
+                if (!ModelState.IsValid)
+                {
+                    return BadRequest(ModelState);
+                }
+
+                return BadRequest(InvalidPasswordResetUrlError);
+            }
+
             var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString();
             var turnstileValid = await turnstileService.VerifyTokenAsync(model.TurnstileToken, remoteIp);
             if (!turnstileValid)
@@ -604,9 +633,10 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
             }
 
             var user = await userManager.FindByEmailAsync(model.Email);
-            if (user == null || !(await userManager.IsEmailConfirmedAsync(user)))
+            if (user == null || (userManager.Options.SignIn.RequireConfirmedAccount && !(await userManager.IsEmailConfirmedAsync(user))))
             {
-                // Don't reveal that the user does not exist or is not confirmed
+                // Keep the same response for unknown and ineligible accounts, but record the local outcome.
+                logger.LogWarning("Password reset email was not generated because no eligible account was found.");
                 return Ok();
             }
 
@@ -627,9 +657,20 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
         [Authorize(Policy = Policy.AdminAccess)]
         public async Task<IActionResult> AdminRequestPasswordReset([FromBody] RequestPasswordResetViewModel model)
         {
-            var user = await userManager.FindByEmailAsync(model.Email);
-            if (user == null || !(await userManager.IsEmailConfirmedAsync(user)))
+            if (!ModelState.IsValid || !IsSameOriginUrl(model.PasswordResetPage))
             {
+                if (!ModelState.IsValid)
+                {
+                    return BadRequest(ModelState);
+                }
+
+                return BadRequest(InvalidPasswordResetUrlError);
+            }
+
+            var user = await userManager.FindByEmailAsync(model.Email);
+            if (user == null || (userManager.Options.SignIn.RequireConfirmedAccount && !(await userManager.IsEmailConfirmedAsync(user))))
+            {
+                logger.LogWarning("Admin password reset email was not generated because no eligible account was found.");
                 return Ok();
             }
 
@@ -671,7 +712,15 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
                 return Ok();
             }
 
-            var decodedCode = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(model.Code));
+            string decodedCode;
+            try
+            {
+                decodedCode = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(model.Code));
+            }
+            catch (FormatException)
+            {
+                return BadRequest(ModelState);
+            }
             var result = await userManager.ResetPasswordAsync(user, decodedCode, model.NewPassword);
 
             if (result.Succeeded)
@@ -713,6 +762,27 @@ namespace Aurelia2.DotNet.Web.Api.Controllers
                 throw new NotSupportedException("The default UI requires a user store with email support.");
             }
             return (IUserEmailStore<IdentityUser>)userStore;
+        }
+
+        private bool IsSameOriginUrl(string url)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var callbackUri))
+            {
+                return false;
+            }
+
+            var requestOrigin = new UriBuilder(Request.Scheme, Request.Host.Host, Request.Host.Port ?? -1).Uri;
+            var configuredOrigin = configuration["CORS"];
+            var allowedOrigin = !string.IsNullOrWhiteSpace(configuredOrigin)
+                ? Uri.TryCreate(configuredOrigin, UriKind.Absolute, out var parsedOrigin)
+                    ? parsedOrigin
+                    : null
+                : environment.IsDevelopment()
+                    ? new Uri("https://localhost:5002")
+                    : requestOrigin;
+
+            return allowedOrigin is not null
+                && Uri.Compare(callbackUri, allowedOrigin, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) == 0;
         }
 
         private async Task EnsureClaimsAsync(IdentityUser user)

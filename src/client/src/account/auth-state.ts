@@ -42,6 +42,8 @@ export class AuthState {
             if (response.ok) {
                 const result = await response.json();
                 this.applyCurrentUser(result);
+            } else if (response.status === 401) {
+                this.clearCurrentUser();
             }
         } catch {
             // Server unreachable; keep local state

@@ -20,8 +20,8 @@ export class ResetPasswordPage {
     }
 
     public canLoad(params: Params): boolean {
-        this.resetPasswordViewModel.userId = params.userId;
-        this.resetPasswordViewModel.code = params.code;
+        this.resetPasswordViewModel.userId = params.userId ?? '';
+        this.resetPasswordViewModel.code = params.code ?? '';
 
         if (this.resetPasswordViewModel.userId && this.resetPasswordViewModel.code)
             return true;

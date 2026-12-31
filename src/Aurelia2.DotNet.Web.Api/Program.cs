@@ -10,6 +10,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Http;
 using System.Security.Claims;
+using Aurelia2.DotNet.Web.Api.Services;
 
 namespace Aurelia2.DotNet.Web.Api;
 
@@ -42,26 +43,24 @@ public class Program
             builder.Host.UseSerilog();
 
             var connectionString = builder.Configuration.GetConnectionString("IdentityConnection")
-                ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
+                ?? throw new InvalidOperationException("Connection string 'IdentityConnection' not found.");
 
             builder.Services.AddDbContext<ApplicationDbContext>(options =>
                 options.UseSqlServer(connectionString));
 
-            var emailConfirmation = builder.Configuration.GetValue<string>("SendGrid:Key") != null;
-            if (emailConfirmation)
+            Log.Information("Email confirmation is disabled. Registered users will be auto-confirmed.");
+            builder.Services.AddAuthentication(options =>
             {
-                Log.Information("Email confirmation is enabled because SendGrid is configured.");
-                builder.Services.AddDefaultIdentity<IdentityUser>(options => options.SignIn.RequireConfirmedAccount = true)
-                    .AddRoles<IdentityRole>()
-                    .AddEntityFrameworkStores<ApplicationDbContext>();
-            }
-            else
-            {
-                Log.Information("Email confirmation is disabled because SendGrid is not configured. Registered users will be auto-confirmed.");
-                builder.Services.AddDefaultIdentity<IdentityUser>()
-                    .AddRoles<IdentityRole>()
-                    .AddEntityFrameworkStores<ApplicationDbContext>();
-            }
+                options.DefaultScheme = IdentityConstants.ApplicationScheme;
+                options.DefaultSignInScheme = IdentityConstants.ExternalScheme;
+            }).AddIdentityCookies();
+
+            builder.Services.AddIdentityCore<IdentityUser>()
+                .AddRoles<IdentityRole>()
+                .AddSignInManager()
+                .AddDefaultTokenProviders()
+                .AddEntityFrameworkStores<ApplicationDbContext>();
+            builder.Services.AddScoped<IEmailSender, NoOpEmailSender>();
 
             builder.Services.ConfigureApplicationCookie(options =>
             {
@@ -85,12 +84,17 @@ public class Program
                 };
             });
 
+            builder.Services.Configure<SecurityStampValidatorOptions>(options =>
+            {
+                options.ValidationInterval = TimeSpan.FromMinutes(1);
+            });
+
             builder.Services.AddSingleton<IAuthorizationHandler, RoleAuthorizationHandler>();
             builder.Services.AddAuthorizationBuilder()
-                .AddPolicy(Policy.PrincipalAccess, policy => policy.RequireMinimumRole(Role.Principal))
-                .AddPolicy(Policy.AdminAccess, policy => policy.RequireMinimumRole(Role.Admin))
-                .AddPolicy(Policy.VerifiedUserAccess, policy => policy.RequireMinimumRole(Role.VerifiedUser))
-                .AddPolicy(Policy.RegisteredUserAccess, policy => policy.RequireMinimumRole(Role.RegisteredUser));
+                .AddPolicy(Policy.PrincipalAccess, policy => policy.RequireAuthenticatedUser().RequireMinimumRole(Role.Principal))
+                .AddPolicy(Policy.AdminAccess, policy => policy.RequireAuthenticatedUser().RequireMinimumRole(Role.Admin))
+                .AddPolicy(Policy.VerifiedUserAccess, policy => policy.RequireAuthenticatedUser().RequireMinimumRole(Role.VerifiedUser))
+                .AddPolicy(Policy.RegisteredUserAccess, policy => policy.RequireAuthenticatedUser().RequireMinimumRole(Role.RegisteredUser));
 
             builder.Services.AddAntiforgery(options =>
             {
@@ -101,6 +105,7 @@ public class Program
                 options.Cookie.SameSite = SameSiteMode.Lax;
             });
 
+            _ = builder.Services.AddMvcCore().AddViews();
             builder.Services.AddControllers(options =>
             {
                 options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute());
@@ -145,7 +150,7 @@ public class Program
 
             var app = builder.Build();
 
-            EnsureRolesAsync(app.Services).GetAwaiter().GetResult();
+            InitializeDatabaseAsync(app.Services).GetAwaiter().GetResult();
 
             if (app.Environment.IsDevelopment())
             {
@@ -192,11 +197,19 @@ public class Program
         }
     }
 
-    private static async Task EnsureRolesAsync(IServiceProvider services)
+    private static async Task InitializeDatabaseAsync(IServiceProvider services)
     {
         using var scope = services.CreateScope();
 
-        var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await context.Database.MigrateAsync();
+
+        await EnsureRolesAsync(scope.ServiceProvider);
+    }
+
+    private static async Task EnsureRolesAsync(IServiceProvider services)
+    {
+        var roleManager = services.GetRequiredService<RoleManager<IdentityRole>>();
 
         foreach (var role in RoleExtensions.All())
         {
